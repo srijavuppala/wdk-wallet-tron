@@ -289,15 +289,15 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
       throw new ProviderRequiredError('The wallet must be connected to tron web to send transactions.')
     }
 
-    const signedTransaction = tx.signature
-      ? tx
-      : await this._signTransaction(await this._buildOwnTransaction(tx))
+    const transaction = tx.signature ? tx : await this._buildOwnTransaction(tx)
 
-    this._assertFeeLimitWithinMaxFee(signedTransaction)
+    this._assertFeeLimitWithinMaxFee(transaction)
 
-    const { fee, activationFee } = await this.quoteSendTransaction(signedTransaction)
+    const { fee, activationFee } = await this.quoteSendTransaction(transaction)
 
     this._assertFeeWithinLimit(fee, this._config.transactionMaxFee, 'Exceeded maximum fee cost for transaction operation.')
+
+    const signedTransaction = tx.signature ? tx : await this._signTransaction(transaction)
 
     const hash = await this._broadcastTransaction(signedTransaction)
 
@@ -326,7 +326,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
 
     const { transferMaxFee } = this._config
 
-    const { energyCost, totalEnergyCost, bandwidthCost } = await this._quoteTransferCosts({ token, recipient, amount })
+    const { energyCost, totalEnergyCost, bandwidthCost, maxFeeLimit } = await this._quoteTransferCosts({ token, recipient, amount })
 
     const fee = energyCost + bandwidthCost
 
@@ -338,7 +338,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
     const options = {
       feeLimit: transferMaxFee === undefined
         ? Number(totalEnergyCost > DEFAULT_FEE_LIMIT_SUN ? totalEnergyCost : DEFAULT_FEE_LIMIT_SUN)
-        : Number(BigInt(transferMaxFee) - bandwidthCost),
+        : this._getHighestFeeLimit(transferMaxFee, bandwidthCost, maxFeeLimit),
       callValue: 0,
       txLocal: true,
       blockHeader: await this._getBlockHeader()
@@ -488,11 +488,22 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
     const simulation = await this._tronWeb.transactionBuilder
       .triggerConstantContract(contractAddress, functionSelector, options, parameters, addressHex)
 
-    const { totalEnergyCost, bandwidthCost } = await this._getContractCosts(simulation)
+    const { totalEnergyCost, bandwidthCost, maxFeeLimit } = await this._getContractCosts(simulation)
 
     this._assertFeeWithinLimit(totalEnergyCost + bandwidthCost, transactionMaxFee, 'Exceeded maximum fee cost for transaction operation.')
 
-    return { ...tx, options: { ...tx.options, feeLimit: Number(BigInt(transactionMaxFee) - bandwidthCost) } }
+    return { ...tx, options: { ...tx.options, feeLimit: this._getHighestFeeLimit(transactionMaxFee, bandwidthCost, maxFeeLimit) } }
+  }
+
+  /**
+   * Returns the highest fee limit that a maximum fee allows, without going over the one the network accepts.
+   *
+   * @private
+   */
+  _getHighestFeeLimit (maxFee, bandwidthCost, maxFeeLimit) {
+    const feeLimit = BigInt(maxFee) - bandwidthCost
+
+    return Number(maxFeeLimit !== undefined && feeLimit > maxFeeLimit ? maxFeeLimit : feeLimit)
   }
 
   /** @private */

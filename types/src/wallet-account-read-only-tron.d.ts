@@ -381,6 +381,10 @@ export type TronContractCosts = {
      * - The TRX (in suns) burned for the bandwidth the account's free and staked bandwidth do not cover.
      */
     bandwidthCost: bigint;
+    /**
+     * - The highest fee limit (in suns) the network accepts, if the node reports it.
+     */
+    maxFeeLimit?: bigint;
 };
 import { WalletAccountReadOnly } from '@tetherto/wdk-wallet';
 import { TronWeb } from 'tronweb';

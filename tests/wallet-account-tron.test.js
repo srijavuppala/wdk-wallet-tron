@@ -1709,6 +1709,36 @@ describe('WalletAccountTron', () => {
       expect(fee).toBe(4_200_000n)
     })
 
+    test('should check the cap before signing', async () => {
+      const signTransaction = jest.spyOn(SeedSignerTron.prototype, 'signTransaction')
+
+      try {
+        await expect(createAccount(5_000_000n).sendTransaction({ ...CALL, options: { feeLimit: 5_000_001 } })).rejects.toStrictEqual(FEE_LIMIT_ERROR)
+        // The fee limit fits the cap, but the energy the call uses does not.
+        await expect(createAccount(1_000_000n).sendTransaction(await buildCall(1_000_000))).rejects.toStrictEqual(FEE_ERROR)
+
+        expect(signTransaction).not.toHaveBeenCalled()
+      } finally {
+        signTransaction.mockRestore()
+      }
+    })
+
+    test('should not sign a fee limit above the highest one the network accepts', async () => {
+      getChainParametersMock.mockResolvedValue([{ key: 'getEnergyFee', value: 420 }, { key: 'getMaxFeeLimit', value: 15_000_000_000 }])
+
+      const cappedAccount = new WalletAccountTron(SEED_PHRASE, "0'/0/0", {
+        provider: 'https://tron.web.provider/',
+        transactionMaxFee: 20_000_000_000n,
+        transferMaxFee: 20_000_000_000n
+      })
+
+      const { raw_data: rawData } = await cappedAccount.signTransaction(CALL)
+      await cappedAccount.transfer({ token: CONTRACT, recipient: RECIPIENT, amount: 100 })
+
+      expect(rawData.fee_limit).toBe(15_000_000_000)
+      expect(sendRawTransactionMock.mock.calls[0][0].raw_data.fee_limit).toBe(15_000_000_000)
+    })
+
     test('should keep the default fee limit without a cap', async () => {
       const { raw_data: rawData } = await account.signTransaction(CALL)
 

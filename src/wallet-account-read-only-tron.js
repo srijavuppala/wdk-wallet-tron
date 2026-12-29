@@ -103,6 +103,7 @@ import { TronWeb, Trx } from 'tronweb'
  * @property {bigint} energyCost - The TRX (in suns) burned for the energy the account's staked energy does not cover.
  * @property {bigint} totalEnergyCost - The value (in suns) of all the energy the call uses, staked energy included.
  * @property {bigint} bandwidthCost - The TRX (in suns) burned for the bandwidth the account's free and staked bandwidth do not cover.
+ * @property {bigint} [maxFeeLimit] - The highest fee limit (in suns) the network accepts, if the node reports it.
  */
 
 const BANDWIDTH_PRICE = 1_000n
@@ -687,7 +688,14 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
 
     const bandwidthCost = await this._getBandwidthCost(transaction, { isActivation: false, resources })
 
-    return { energyCost, totalEnergyCost, bandwidthCost }
+    const maxFeeLimit = chainParameters.find(({ key }) => key === 'getMaxFeeLimit')?.value
+
+    return {
+      energyCost,
+      totalEnergyCost,
+      bandwidthCost,
+      maxFeeLimit: maxFeeLimit === undefined ? undefined : BigInt(maxFeeLimit)
+    }
   }
 
   /**
