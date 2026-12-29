@@ -234,7 +234,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
    * @param {TronTransaction} tx - The transaction to sign.
    * @returns {Promise<TronSignedTransaction>} The signed transaction.
    * @throws {DisposalError} If the wallet account has been disposed.
-   * @throws {MaximumFeeExceededError} If the transaction's cost exceeds the maximum transaction fee option.
+   * @throws {MaximumFeeExceededError} If the transaction's cost or its fee limit exceeds the maximum transaction fee option.
    * @throws {ProviderRequiredError} If the wallet is not connected to tron web.
    * @throws {AssertionError} If the node's latest block is too far ahead of the device clock.
    */
@@ -246,6 +246,8 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
     }
 
     const transaction = await this._buildOwnTransaction(tx)
+
+    this._assertFeeLimitWithinMaxFee(transaction)
 
     if (this._config.transactionMaxFee !== undefined) {
       const { fee } = await this._quoteTransaction(transaction)
@@ -275,7 +277,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
    * @param {TronTransaction | TronSignedTransaction} tx - The transaction, or a signed transaction.
    * @returns {Promise<TransactionResult & TronActivationFee>} The transaction's result.
    * @throws {DisposalError} If the wallet account has been disposed.
-   * @throws {MaximumFeeExceededError} If the transaction's cost exceeds the maximum transaction fee option.
+   * @throws {MaximumFeeExceededError} If the transaction's cost or its fee limit exceeds the maximum transaction fee option.
    * @throws {ProviderRequiredError} If the wallet is not connected to tron web.
    * @throws {AssertionError} If the node's latest block is too far ahead of the device clock.
    * @throws {ProviderError} If the node refuses to broadcast the transaction.
@@ -287,13 +289,15 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
       throw new ProviderRequiredError('The wallet must be connected to tron web to send transactions.')
     }
 
-    const signedTransaction = tx.signature
-      ? tx
-      : await this._signTransaction(await this._buildOwnTransaction(tx))
+    const transaction = tx.signature ? tx : await this._buildOwnTransaction(tx)
 
-    const { fee, activationFee } = await this.quoteSendTransaction(signedTransaction)
+    this._assertFeeLimitWithinMaxFee(transaction)
+
+    const { fee, activationFee } = await this.quoteSendTransaction(transaction)
 
     this._assertFeeWithinLimit(fee, this._config.transactionMaxFee, 'Exceeded maximum fee cost for transaction operation.')
+
+    const signedTransaction = tx.signature ? tx : await this._signTransaction(transaction)
 
     const hash = await this._broadcastTransaction(signedTransaction)
 
@@ -322,7 +326,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
 
     const { transferMaxFee } = this._config
 
-    const { energyCost, totalEnergyCost, bandwidthCost } = await this._quoteTransferCosts({ token, recipient, amount })
+    const { energyCost, totalEnergyCost, bandwidthCost, maxFeeLimit } = await this._quoteTransferCosts({ token, recipient, amount })
 
     const fee = energyCost + bandwidthCost
 
@@ -334,7 +338,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
     const options = {
       feeLimit: transferMaxFee === undefined
         ? Number(totalEnergyCost > DEFAULT_FEE_LIMIT_SUN ? totalEnergyCost : DEFAULT_FEE_LIMIT_SUN)
-        : Number(BigInt(transferMaxFee) - bandwidthCost),
+        : this._getHighestFeeLimit(transferMaxFee, bandwidthCost, maxFeeLimit),
       callValue: 0,
       txLocal: true,
       blockHeader: await this._getBlockHeader()
@@ -361,7 +365,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
    * @param {ApproveOptions} options - The approve options.
    * @returns {Promise<TransactionResult & TronActivationFee>} The transaction's result.
    * @throws {DisposalError} If the wallet account has been disposed.
-   * @throws {MaximumFeeExceededError} If the transaction's cost exceeds the maximum transaction fee option.
+   * @throws {MaximumFeeExceededError} If the transaction's cost or its fee limit exceeds the maximum transaction fee option.
    * @throws {ProviderRequiredError} If the wallet is not connected to tron web.
    * @throws {AssertionError} If the node's latest block is too far ahead of the device clock.
    * @throws {ProviderError} If the node refuses to broadcast the transaction.
@@ -457,11 +461,49 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
   async _buildOwnTransaction (tx) {
     const isPrebuilt = WalletAccountReadOnlyTron._isPrebuiltTransaction(tx)
 
-    const transaction = await this._buildTransaction(tx)
+    const transaction = await this._buildTransaction(isPrebuilt ? tx : await this._withFeeLimit(tx))
 
     await this._assertTransactionOwner(transaction, isPrebuilt)
 
     return transaction
+  }
+
+  /**
+   * Sets the fee limit of a smart contract call to the highest one the maximum transaction fee allows,
+   * unless there is no maximum or the call already has a fee limit.
+   *
+   * @private
+   */
+  async _withFeeLimit (tx) {
+    const { transactionMaxFee } = this._config
+
+    if (transactionMaxFee === undefined || !WalletAccountReadOnlyTron._isSmartContractCall(tx) || tx.options?.feeLimit !== undefined) {
+      return tx
+    }
+
+    const { contractAddress, functionSelector, parameters = [], options: { _isConstant, estimateEnergy, confirmed, blockHeader, ...options } = {} } = tx
+
+    const addressHex = this._tronWeb.address.toHex(await this.getAddress())
+
+    const simulation = await this._tronWeb.transactionBuilder
+      .triggerConstantContract(contractAddress, functionSelector, options, parameters, addressHex)
+
+    const { totalEnergyCost, bandwidthCost, maxFeeLimit } = await this._getContractCosts(simulation)
+
+    this._assertFeeWithinLimit(totalEnergyCost + bandwidthCost, transactionMaxFee, 'Exceeded maximum fee cost for transaction operation.')
+
+    return { ...tx, options: { ...tx.options, feeLimit: this._getHighestFeeLimit(transactionMaxFee, bandwidthCost, maxFeeLimit) } }
+  }
+
+  /**
+   * Returns the highest fee limit that a maximum fee allows, without going over the one the network accepts.
+   *
+   * @private
+   */
+  _getHighestFeeLimit (maxFee, bandwidthCost, maxFeeLimit) {
+    const feeLimit = BigInt(maxFee) - bandwidthCost
+
+    return Number(maxFeeLimit !== undefined && feeLimit > maxFeeLimit ? maxFeeLimit : feeLimit)
   }
 
   /** @private */
@@ -477,6 +519,13 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron {
     }
 
     return signedTransaction.txID
+  }
+
+  /** @private */
+  _assertFeeLimitWithinMaxFee (transaction) {
+    const feeLimit = transaction.raw_data?.fee_limit ?? 0
+
+    this._assertFeeWithinLimit(feeLimit, this._config.transactionMaxFee, 'The fee limit exceeds the maximum fee cost for transaction operation.')
   }
 
   /** @private */

@@ -72,7 +72,7 @@ import { TronWeb, Trx } from 'tronweb'
  * @property {string | TronWeb | (string | TronWeb)[]} [provider] - The url of the tron web provider, or an instance of the {@link TronWeb} class. It's also possible to provide a list of urls or {@link TronWeb} instances instead. In such case, connection errors will cause the wallet to automatically fallback on the next provider in the list. When passing {@link TronWeb} instances, the first one becomes the wallet's primary client; the others contribute only their `fullNode` / `solidityNode` / `eventServer` to the failover pool.
  * @property {number} [retries] - If set and if 'provider' is a list of urls or {@link TronWeb} instances, the number of additional retry attempts after the initial call fails. Total attempts = `1 + retries`. For example, `retries: 3` with 4 providers will try each provider once before throwing. If `retries` exceeds the number of providers, the failover will loop back and retry already-failed providers in round-robin order. Default: 3.
  * @property {number | bigint} [transferMaxFee] - The maximum fee amount for transfer operations. The transfer's energy counts at full price, even when the account's staked energy covers it, since the fee limit signed on chain caps all the energy the transfer uses.
- * @property {number | bigint} [transactionMaxFee] - The maximum fee amount for sendTransaction and signTransaction operations.
+ * @property {number | bigint} [transactionMaxFee] - The maximum fee amount for sendTransaction and signTransaction operations. It also caps the fee limit signed on chain: a smart contract call without a `feeLimit` gets the highest one the cap allows, with its energy counted at full price as for transfers, and one above the cap is refused.
  */
 
 /**
@@ -103,6 +103,7 @@ import { TronWeb, Trx } from 'tronweb'
  * @property {bigint} energyCost - The TRX (in suns) burned for the energy the account's staked energy does not cover.
  * @property {bigint} totalEnergyCost - The value (in suns) of all the energy the call uses, staked energy included.
  * @property {bigint} bandwidthCost - The TRX (in suns) burned for the bandwidth the account's free and staked bandwidth do not cover.
+ * @property {bigint} [maxFeeLimit] - The highest fee limit (in suns) the network accepts, if the node reports it.
  */
 
 const BANDWIDTH_PRICE = 1_000n
@@ -687,7 +688,14 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
 
     const bandwidthCost = await this._getBandwidthCost(transaction, { isActivation: false, resources })
 
-    return { energyCost, totalEnergyCost, bandwidthCost }
+    const maxFeeLimit = chainParameters.find(({ key }) => key === 'getMaxFeeLimit')?.value
+
+    return {
+      energyCost,
+      totalEnergyCost,
+      bandwidthCost,
+      maxFeeLimit: maxFeeLimit === undefined ? undefined : BigInt(maxFeeLimit)
+    }
   }
 
   /**

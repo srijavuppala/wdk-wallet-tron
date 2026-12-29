@@ -94,7 +94,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron impleme
      * @param {TronTransaction} tx - The transaction to sign.
      * @returns {Promise<TronSignedTransaction>} The signed transaction.
      * @throws {DisposalError} If the wallet account has been disposed.
-     * @throws {MaximumFeeExceededError} If the transaction's cost exceeds the maximum transaction fee option.
+     * @throws {MaximumFeeExceededError} If the transaction's cost or its fee limit exceeds the maximum transaction fee option.
      * @throws {ProviderRequiredError} If the wallet is not connected to tron web.
      * @throws {AssertionError} If the node's latest block is too far ahead of the device clock.
      */
@@ -115,7 +115,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron impleme
      * @param {TronTransaction | TronSignedTransaction} tx - The transaction, or a signed transaction.
      * @returns {Promise<TransactionResult & TronActivationFee>} The transaction's result.
      * @throws {DisposalError} If the wallet account has been disposed.
-     * @throws {MaximumFeeExceededError} If the transaction's cost exceeds the maximum transaction fee option.
+     * @throws {MaximumFeeExceededError} If the transaction's cost or its fee limit exceeds the maximum transaction fee option.
      * @throws {ProviderRequiredError} If the wallet is not connected to tron web.
      * @throws {AssertionError} If the node's latest block is too far ahead of the device clock.
      * @throws {ProviderError} If the node refuses to broadcast the transaction.
@@ -141,7 +141,7 @@ export default class WalletAccountTron extends WalletAccountReadOnlyTron impleme
      * @param {ApproveOptions} options - The approve options.
      * @returns {Promise<TransactionResult & TronActivationFee>} The transaction's result.
      * @throws {DisposalError} If the wallet account has been disposed.
-     * @throws {MaximumFeeExceededError} If the transaction's cost exceeds the maximum transaction fee option.
+     * @throws {MaximumFeeExceededError} If the transaction's cost or its fee limit exceeds the maximum transaction fee option.
      * @throws {ProviderRequiredError} If the wallet is not connected to tron web.
      * @throws {AssertionError} If the node's latest block is too far ahead of the device clock.
      * @throws {ProviderError} If the node refuses to broadcast the transaction.
