@@ -324,7 +324,7 @@ export type TronWalletConfig = {
      */
     transferMaxFee?: number | bigint;
     /**
-     * - The maximum fee amount for sendTransaction and signTransaction operations.
+     * - The maximum fee amount for sendTransaction and signTransaction operations. It also caps the fee limit signed on chain: a smart contract call without a `feeLimit` gets the highest one the cap allows, with its energy counted at full price as for transfers, and one above the cap is refused.
      */
     transactionMaxFee?: number | bigint;
 };

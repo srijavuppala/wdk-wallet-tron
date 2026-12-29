@@ -1597,6 +1597,126 @@ describe('WalletAccountTron', () => {
     })
   })
 
+  describe('fee limit', () => {
+    const CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'
+    const FEE_LIMIT_ERROR = new MaximumFeeExceededError('The fee limit exceeds the maximum fee cost for transaction operation.')
+    const FEE_ERROR = new MaximumFeeExceededError('Exceeded maximum fee cost for transaction operation.')
+
+    const CALL = {
+      contractAddress: CONTRACT,
+      functionSelector: 'approve(address,uint256)',
+      parameters: [{ type: 'address', value: RECIPIENT }, { type: 'uint256', value: 100 }]
+    }
+
+    // Built by the real tron web, so that the transaction carries the fee limit it is given.
+    const { transactionBuilder } = new TronWeb({ fullHost: 'https://tron.web.provider/' })
+
+    const createAccount = (transactionMaxFee) => new WalletAccountTron(SEED_PHRASE, "0'/0/0", {
+      provider: 'https://tron.web.provider/',
+      transactionMaxFee
+    })
+
+    const buildCall = async (feeLimit) => {
+      const { transaction } = await transactionBuilder.triggerSmartContract(
+        CONTRACT,
+        CALL.functionSelector,
+        { feeLimit, txLocal: true, blockHeader: DUMMY_REF_BLOCK_PARAMS },
+        CALL.parameters,
+        TronWeb.address.toHex(ACCOUNT.address)
+      )
+
+      return transaction
+    }
+
+    beforeEach(() => {
+      triggerSmartContractMock.mockReset()
+      triggerSmartContractMock.mockImplementation((...args) => transactionBuilder.triggerSmartContract(...args))
+      // 10,000 energy at 420 SUN each: 4,200,000 SUN.
+      triggerConstantContractMock.mockResolvedValue({ energy_used: 10_000, transaction: { raw_data_hex: '00'.repeat(201) } })
+      getChainParametersMock.mockResolvedValue([{ key: 'getEnergyFee', value: 420 }])
+      getAccountResourcesMock.mockResolvedValue({ freeNetLimit: 5000, freeNetUsed: 0 })
+      sendRawTransactionMock.mockReset()
+      sendRawTransactionMock.mockResolvedValue({ result: true })
+    })
+
+    test('should work out the fee limit from transactionMaxFee', async () => {
+      const { raw_data: rawData } = await createAccount(5_000_000n).signTransaction(CALL)
+
+      expect(rawData.fee_limit).toBe(5_000_000)
+    })
+
+    test('should leave room for the bandwidth cost', async () => {
+      getAccountResourcesMock.mockResolvedValue({})
+
+      const { raw_data: rawData } = await createAccount(5_000_000n).signTransaction(CALL)
+
+      // The simulated transaction takes 345 bytes at 1,000 SUN each.
+      expect(rawData.fee_limit).toBe(4_655_000)
+    })
+
+    test('should simulate the call with its own options', async () => {
+      await createAccount(5_000_000n).signTransaction({ ...CALL, options: { callValue: 7, _isConstant: true, estimateEnergy: true, confirmed: true } })
+
+      expect(triggerConstantContractMock).toHaveBeenCalledWith(CONTRACT, CALL.functionSelector, { callValue: 7 }, CALL.parameters, TronWeb.address.toHex(ACCOUNT.address))
+    })
+
+    test('should apply to approve', async () => {
+      await createAccount(5_000_000n).approve({ token: CONTRACT, spender: RECIPIENT, amount: 100 })
+
+      expect(sendRawTransactionMock.mock.calls[0][0].raw_data.fee_limit).toBe(5_000_000)
+    })
+
+    test('should throw if staked energy lowers the fee but the call needs a fee limit above the cap', async () => {
+      getAccountResourcesMock.mockResolvedValue({ freeNetLimit: 5000, EnergyLimit: 1_000_000 })
+
+      await expect(createAccount(1_000_000n).sendTransaction(CALL)).rejects.toStrictEqual(FEE_ERROR)
+      expect(sendRawTransactionMock).not.toHaveBeenCalled()
+    })
+
+    test('should keep a fee limit within the cap', async () => {
+      const { raw_data: rawData } = await createAccount(5_000_000n).signTransaction({ ...CALL, options: { feeLimit: 5_000_000 } })
+
+      expect(rawData.fee_limit).toBe(5_000_000)
+    })
+
+    test('should throw if the caller sets a fee limit above the cap', async () => {
+      const cappedAccount = createAccount(5_000_000n)
+      const call = { ...CALL, options: { feeLimit: 5_000_001 } }
+
+      await expect(cappedAccount.signTransaction(call)).rejects.toStrictEqual(FEE_LIMIT_ERROR)
+      await expect(cappedAccount.sendTransaction(call)).rejects.toStrictEqual(FEE_LIMIT_ERROR)
+      expect(sendRawTransactionMock).not.toHaveBeenCalled()
+    })
+
+    test('should throw if a prebuilt or signed transaction has a fee limit above the cap', async () => {
+      const cappedAccount = createAccount(5_000_000n)
+      const prebuilt = await buildCall(5_000_001)
+      const signed = await account.signTransaction(prebuilt)
+
+      await expect(cappedAccount.signTransaction(prebuilt)).rejects.toStrictEqual(FEE_LIMIT_ERROR)
+      await expect(cappedAccount.sendTransaction(prebuilt)).rejects.toStrictEqual(FEE_LIMIT_ERROR)
+      await expect(cappedAccount.sendTransaction(signed)).rejects.toStrictEqual(FEE_LIMIT_ERROR)
+      expect(sendRawTransactionMock).not.toHaveBeenCalled()
+    })
+
+    test('should send a transaction it signed under the same cap', async () => {
+      const cappedAccount = createAccount(5_000_000n)
+      const signed = await cappedAccount.signTransaction(CALL)
+
+      const { hash, fee } = await cappedAccount.sendTransaction(signed)
+
+      expect(hash).toBe(signed.txID)
+      expect(fee).toBe(4_200_000n)
+    })
+
+    test('should keep the default fee limit without a cap', async () => {
+      const { raw_data: rawData } = await account.signTransaction(CALL)
+
+      expect(rawData.fee_limit).toBe(15_000_000)
+      expect(triggerConstantContractMock).not.toHaveBeenCalled()
+    })
+  })
+
   describe('toReadOnlyAccount', () => {
     test('should return a read-only copy of the account', async () => {
       const readOnlyAccount = await account.toReadOnlyAccount()
