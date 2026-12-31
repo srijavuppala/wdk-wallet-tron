@@ -265,7 +265,8 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
      * @param {TronBandwidthCostOptions} [options] - Bandwidth calculation options.
      * @returns {Promise<bigint>} The bandwidth cost in SUN.
      */
-    protected _getBandwidthCost(transaction: Transaction, options?: TronBandwidthCostOptions): Promise<bigint>; r}
+    protected _getBandwidthCost(transaction: Transaction, options?: TronBandwidthCostOptions): Promise<bigint>;
+}
 export type Transaction = import("tronweb").Types.Transaction;
 export type TronTransactionReceipt = import("tronweb").Types.TransactionInfo;
 export type TransactionReceipt = import("@tetherto/wdk-wallet").TransactionReceipt;
@@ -385,7 +386,7 @@ export type EstimateEnergyCostValue = {
      */
     call_value?: number;
 };
-**
+/**
  * The costs of a smart contract call, split by resource.
  */
 export type TronContractCosts = {
