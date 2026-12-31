@@ -160,7 +160,14 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
      * the transaction's contract type, so this works for every kind of transaction:
      * - bandwidth: applies to every transaction (derived from its serialized size);
      * - energy: only smart contract execution (`TriggerSmartContract`) consumes it;
-     * - activation: only native value transfers to a not-yet-activated recipient.
+     * - activation: only native value transfers to a not-yet-activated recipient, and
+     *   account creation (`AccountCreateContract`), which always activates one;
+     * - fixed fee: `AccountPermissionUpdateContract`, `WitnessCreateContract`,
+     *   `AssetIssueContract` and `ExchangeCreateContract` each add a fixed fee read from
+     *   the chain's parameters, and so does a memo (`raw_data.data`) on any transaction.
+     *
+     * This does not account for the extra fee TRON charges per signature beyond the
+     * first, since the signature count is not known until the transaction is signed.
      *
      * @protected
      * @param {Transaction} transaction - The unsigned tron web transaction.
@@ -169,16 +176,30 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
     protected _quoteTransaction(transaction: Transaction): Promise<Omit<TransactionResult, "hash"> & TronActivationFee>;
     /**
      * Returns whether a transaction is a native value transfer to a not-yet-activated
-     * recipient account (which incurs the account activation fee).
+     * recipient account, or an `AccountCreateContract` (which always activates the
+     * account it creates). Either incurs the account activation fee.
      *
      * @protected
      * @param {string | undefined} type - The transaction's contract type.
      * @param {{ to_address?: string }} value - The transaction's contract parameter value.
-     * @returns {Promise<boolean>} True if the transfer activates a new account.
+     * @returns {Promise<boolean>} True if the transaction activates a new account.
      */
     protected _isActivatingTransfer(type: string | undefined, value: {
         to_address?: string;
     }): Promise<boolean>;
+    /**
+     * Returns the fixed fees TRON charges on top of bandwidth, energy and activation: a
+     * per-type fee for `AccountPermissionUpdateContract`, `WitnessCreateContract`,
+     * `AssetIssueContract` and `ExchangeCreateContract`, and a memo fee when the
+     * transaction carries one. Both are read from the chain's current parameters in a
+     * single request, made only when at least one of them applies.
+     *
+     * @protected
+     * @param {Transaction} transaction - The unsigned tron web transaction.
+     * @param {string | undefined} type - The transaction's contract type.
+     * @returns {Promise<bigint>} The extra fee in SUN, or 0n if neither applies.
+     */
+    protected _getExtraContractFee(transaction: Transaction, type: string | undefined): Promise<bigint>;
     /**
      * Estimates the energy cost of a smart contract call by re-simulating it from the
      * built transaction's raw call data.
@@ -244,8 +265,7 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
      * @param {TronBandwidthCostOptions} [options] - Bandwidth calculation options.
      * @returns {Promise<bigint>} The bandwidth cost in SUN.
      */
-    protected _getBandwidthCost(transaction: Transaction, options?: TronBandwidthCostOptions): Promise<bigint>;
-}
+    protected _getBandwidthCost(transaction: Transaction, options?: TronBandwidthCostOptions): Promise<bigint>; r}
 export type Transaction = import("tronweb").Types.Transaction;
 export type TronTransactionReceipt = import("tronweb").Types.TransactionInfo;
 export type TransactionReceipt = import("@tetherto/wdk-wallet").TransactionReceipt;
@@ -365,7 +385,7 @@ export type EstimateEnergyCostValue = {
      */
     call_value?: number;
 };
-/**
+**
  * The costs of a smart contract call, split by resource.
  */
 export type TronContractCosts = {
