@@ -660,7 +660,7 @@ describe('WalletAccountReadOnlyTron', () => {
       triggerConstantContractMock.mockRejectedValueOnce(new Error('REVERT opcode'))
       // balanceOf returns 50_000_000 (0x02faf080) — below the transfer amount
       triggerConstantContractMock.mockResolvedValueOnce({
-        constant_result: ['00000000000000000000000000000000000000000000000000000000002faf080']
+        constant_result: ['0000000000000000000000000000000000000000000000000000000002faf080']
       })
 
       await expect(account.quoteTransfer(TRANSFER))
