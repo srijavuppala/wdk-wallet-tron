@@ -110,6 +110,17 @@ const BANDWIDTH_PRICE = 1_000n
 const ACCOUNT_ACTIVATION_FEE_SUN = 1_000_000n
 const ACCOUNT_ACTIVATION_BANDWIDTH_COST = 100_000n
 const DEFAULT_FEE_LIMIT_SUN = 15_000_000
+
+/**
+ * Maps a contract type to the chain parameter holding the fixed fee (in SUN) TRON charges
+ * for it, on top of bandwidth, energy and activation.
+ */
+const FIXED_FEE_CHAIN_PARAMETER_BY_CONTRACT_TYPE = {
+  AccountPermissionUpdateContract: 'getUpdateAccountPermissionFee',
+  WitnessCreateContract: 'getAccountUpgradeCost',
+  AssetIssueContract: 'getAssetIssueFee',
+  ExchangeCreateContract: 'getExchangeCreateFee'
+}
 const DEFAULT_WAIT_TIMEOUT_MS = 90_000
 /**
  * How long a built transaction stays valid, from the reference block's time (the same window tron web uses).
@@ -527,7 +538,14 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
    * the transaction's contract type, so this works for every kind of transaction:
    * - bandwidth: applies to every transaction (derived from its serialized size);
    * - energy: only smart contract execution (`TriggerSmartContract`) consumes it;
-   * - activation: only native value transfers to a not-yet-activated recipient.
+   * - activation: only native value transfers to a not-yet-activated recipient, and
+   *   account creation (`AccountCreateContract`), which always activates one;
+   * - fixed fee: `AccountPermissionUpdateContract`, `WitnessCreateContract`,
+   *   `AssetIssueContract` and `ExchangeCreateContract` each add a fixed fee read from
+   *   the chain's parameters, and so does a memo (`raw_data.data`) on any transaction.
+   * 
+   * This does not account for the extra fee TRON charges per signature beyond the
+   * first, since the signature count is not known until the transaction is signed.
    *
    * @protected
    * @param {Transaction} transaction - The unsigned tron web transaction.
@@ -546,23 +564,29 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
       : 0n
 
     const bandwidthCost = await this._getBandwidthCost(transaction, { isActivation })
+    const extraFee = await this._getExtraContractFee(transaction, type)
 
     return {
-      fee: bandwidthCost + energyCost + activationFee,
+      fee: bandwidthCost + energyCost + activationFee + extraFee,
       activationFee
     }
   }
 
   /**
    * Returns whether a transaction is a native value transfer to a not-yet-activated
-   * recipient account (which incurs the account activation fee).
+   * recipient account, or an `AccountCreateContract` (which always activates the
+   * account it creates). Either incurs the account activation fee.
    *
    * @protected
    * @param {string | undefined} type - The transaction's contract type.
    * @param {{ to_address?: string }} value - The transaction's contract parameter value.
-   * @returns {Promise<boolean>} True if the transfer activates a new account.
+   * @returns {Promise<boolean>} True if the transaction activates a new account.
    */
   async _isActivatingTransfer (type, { to_address: toAddress }) {
+    if (type === 'AccountCreateContract') {
+      return true
+    }
+
     if (type !== 'TransferContract' && type !== 'TransferAssetContract') {
       return false
     }
@@ -574,6 +598,39 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
     const recipientAccount = await this._tronWeb.trx.getAccount(toAddress)
 
     return Object.keys(recipientAccount).length === 0
+  }
+
+  /**
+   * Returns the fixed fees TRON charges on top of bandwidth, energy and activation: a
+   * per-type fee for `AccountPermissionUpdateContract`, `WitnessCreateContract`,
+   * `AssetIssueContract` and `ExchangeCreateContract`, and a memo fee when the
+   * transaction carries one. Both are read from the chain's current parameters in a
+   * single request, made only when at least one of them applies.
+   *
+   * @protected
+   * @param {Transaction} transaction - The unsigned tron web transaction.
+   * @param {string | undefined} type - The transaction's contract type.
+   * @returns {Promise<bigint>} The extra fee in SUN, or 0n if neither applies.
+   */
+  async _getExtraContractFee (transaction, type) {
+    const fixedFeeParameterKey = FIXED_FEE_CHAIN_PARAMETER_BY_CONTRACT_TYPE[type]
+    const hasMemo = Boolean(transaction.raw_data?.data)
+
+    if (!fixedFeeParameterKey && !hasMemo) {
+      return 0n
+    }
+
+    const chainParameters = await this._tronWeb.trx.getChainParameters()
+
+    const fixedFee = fixedFeeParameterKey
+      ? BigInt(chainParameters.find(({ key }) => key === fixedFeeParameterKey)?.value ?? 0)
+      : 0n
+
+    const memoFee = hasMemo
+      ? BigInt(chainParameters.find(({ key }) => key === 'getMemoFee')?.value ?? 0)
+      : 0n
+
+    return fixedFee + memoFee
   }
 
   /**
