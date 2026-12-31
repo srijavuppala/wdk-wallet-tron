@@ -543,7 +543,7 @@ export default class WalletAccountReadOnlyTron extends WalletAccountReadOnly {
    * - fixed fee: `AccountPermissionUpdateContract`, `WitnessCreateContract`,
    *   `AssetIssueContract` and `ExchangeCreateContract` each add a fixed fee read from
    *   the chain's parameters, and so does a memo (`raw_data.data`) on any transaction.
-   * 
+   *
    * This does not account for the extra fee TRON charges per signature beyond the
    * first, since the signature count is not known until the transaction is signed.
    *
